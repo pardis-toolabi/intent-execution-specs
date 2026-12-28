@@ -449,3 +449,30 @@ restrictions of a static call apply on top.
 [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
 [s]: ref:ethereum.forks.bogota.vm.precompiled_contracts.mapping.STATE_READING_PRE_COMPILED_CONTRACTS
 """  # noqa: E501
+
+INTENT_ADMITTED_OPS = (
+    PURE_CONTEXT_ADMITTED_OPS - {Ops.CREATE, Ops.CREATE2, Ops.SENDALL}
+) | frozenset(
+    {
+        # The call's context, other accounts, the block, the transaction.
+        *instructions_from(Ops.ADDRESS, Ops.EXTCODEHASH),
+        *instructions_from(Ops.BLOCKHASH, Ops.SLOTNUM),
+        *instructions_from(Ops.TXPARAM, Ops.HASCLAIM),
+        # The contract's own storage.
+        Ops.SLOAD,
+        Ops.TLOAD,
+        # Calls, which are recorded for the promise.
+        Ops.CALL,
+        Ops.DELEGATECALL,
+    }
+)
+"""
+Instructions the logic of an intent contract may execute.
+
+This is a list of what is allowed, so an instruction that a later EIP
+introduces halts until someone has thought about it. What it leaves out would
+let the logic act for the contract behind the promise's back: `APPROVE` signs
+transactions in its name and pays for them with its ether, `VOUCH` blesses
+signatures, and the others move ether, create accounts, or change code
+without leaving a call to judge.
+"""

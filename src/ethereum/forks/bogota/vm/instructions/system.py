@@ -51,6 +51,7 @@ from .. import (
 )
 from ..exceptions import (
     InvalidInPureContext,
+    InvalidIntentUse,
     OutOfGasError,
     Revert,
     SelfDelegateToZeroAddress,
@@ -73,7 +74,7 @@ from ..gas import (
     restore_child_gas,
     withhold_create_gas,
 )
-from ..intent import record_call
+from ..intent import JUDGE_PRECOMPILES, record_call
 from ..memory import memory_read_bytes, memory_write
 from ..precompiled_contracts.mapping import (
     PRE_COMPILED_CONTRACTS,
@@ -511,6 +512,9 @@ def generic_call(evm: Evm, params: GenericCall) -> None:
             is_precompile=params.to in PRE_COMPILED_CONTRACTS,
             effects_before=effects_before,
         )
+    if evm.judging is not None and child_evm.error:
+        # A promise must not mistake a failed read for an answer.
+        raise InvalidIntentUse("failed call in a promise")
     evm.return_data = child_evm.output
     if child_evm.error:
         if params.new_account_charged:
@@ -953,6 +957,10 @@ def staticcall(evm: Evm) -> None:
     memory_input_size = pop(evm.stack)
     memory_output_start_position = pop(evm.stack)
     memory_output_size = pop(evm.stack)
+
+    # A promise may call only what it needs to compare values.
+    if evm.judging is not None and to not in JUDGE_PRECOMPILES:
+        raise InvalidIntentUse("call from a promise")
 
     # A verifier in the pure context may call nothing but a precompile,
     # and no precompile that reads state.

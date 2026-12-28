@@ -85,13 +85,20 @@ from .exceptions import (
     ExceptionalHalt,
     InvalidContractPrefix,
     InvalidInPureContext,
+    InvalidIntentUse,
     InvalidOpcode,
     OutOfGasError,
     ReturnedCodeWithPendingDelegation,
     Revert,
     StackDepthLimitError,
 )
-from .instructions import PURE_CONTEXT_ADMITTED_OPS, Ops, op_implementation
+from .instructions import (
+    INTENT_ADMITTED_OPS,
+    PURE_CONTEXT_ADMITTED_OPS,
+    Ops,
+    op_implementation,
+)
+from .intent import judge, open_intent
 from .runtime import get_valid_jump_destinations
 
 STACK_DEPTH_LIMIT = Uint(1024)
@@ -471,6 +478,8 @@ def process_call(evm: Evm) -> Evm:
 
     # Execute message code and handle errors
     try:
+        activation = open_intent(evm, snapshot)
+
         if evm.should_transfer_value and evm.value != 0:
             move_ether(
                 tx_state,
@@ -505,14 +514,19 @@ def process_call(evm: Evm) -> Evm:
                     raise InvalidOpcode(evm.code[evm.pc]) from e
 
                 evm_trace(evm, OpStart(op))
-                if op not in PURE_CONTEXT_ADMITTED_OPS and is_pure_context(
-                    evm.tx_env
+                if op not in PURE_CONTEXT_ADMITTED_OPS and (
+                    evm.judging is not None or is_pure_context(evm.tx_env)
                 ):
                     raise InvalidInPureContext(op)
+                if op not in INTENT_ADMITTED_OPS and evm.intent is not None:
+                    raise InvalidIntentUse(op)
                 op_implementation[op](evm)
                 evm_trace(evm, OpEnd())
 
             evm_trace(evm, EvmStop(Ops.STOP))
+
+        if activation is not None:
+            judge(evm, activation)
 
     except ExceptionalHalt as error:
         evm_trace(evm, OpException(error))
