@@ -49,9 +49,10 @@ from ..state_tracker import (
     get_account,
     get_code,
     get_storage,
+    set_code,
 )
 from . import Evm, incorporate_child
-from .exceptions import InvalidIntentUse, Revert
+from .exceptions import InvalidIntentUse, Revert, WriteInStaticContext
 from .gas import GasCosts, GasMeter, StateGasReservoir, charge_gas
 from .precompiled_contracts import (
     IDENTITY_ADDRESS,
@@ -70,6 +71,12 @@ First bytes of an intent contract's code. No ordinary code starts with
 INTENT_CODE_LENGTH = 63
 """
 Length of the marker followed by three addresses.
+"""
+
+UPGRADE_MAGIC = b"intentUP"
+"""
+First bytes of a call that installs new logic. The logic's address follows,
+and nothing else.
 """
 
 JUDGE_PRECOMPILES = frozenset(
@@ -123,6 +130,11 @@ PROMISE_BROKEN_SELECTOR = keccak256(b"PromiseBroken(bytes)")[:4]
 """
 Selector of the error a refused call reverts with. It wraps the reason the
 promise gave.
+"""
+
+LOGIC_CHANGED_TOPIC = keccak256(b"LogicChanged(address,address)")
+"""
+Topic of the log that announces new logic.
 """
 
 
@@ -290,6 +302,20 @@ def load_code(evm: Evm, address: Address) -> Bytes:
     return get_code(tx_state, get_account(tx_state, address).code_hash)
 
 
+def require_ordinary_code(evm: Evm, address: Address) -> None:
+    """
+    Halt unless the account at `address` holds a program.
+
+    Such code never changes again, which is what lets a contract name a
+    promise by its address. An empty account could still become anything, and
+    code that starts with `0xEF` is a delegation or another intent contract,
+    neither of which runs as itself.
+    """
+    code = load_code(evm, address)
+    if len(code) == 0 or code[0] == 0xEF:
+        raise InvalidIntentUse("not an account with ordinary code")
+
+
 def is_active(evm: Evm, address: Address) -> bool:
     """
     Check whether the intent contract at `address` is in the middle of a
@@ -326,18 +352,73 @@ def open_intent(evm: Evm, pre_state: TransactionState) -> Optional[Activation]:
     if is_active(evm, evm.current_target):
         raise InvalidIntentUse("already active")
 
-    evm.code = load_code(evm, code.logic)
+    if evm.call_data[: len(UPGRADE_MAGIC)] == UPGRADE_MAGIC:
+        mode = MODE_UPGRADE
+        data = install_logic(evm, code)
+        evm.code = Bytes(b"")
+    else:
+        mode = MODE_CALL
+        data = evm.call_data
+        evm.code = load_code(evm, code.logic)
     evm.valid_jump_destinations = get_valid_jump_destinations(evm.code)
+
     evm.intent = Activation(
         contract=evm.current_target,
         code=code,
-        mode=MODE_CALL,
+        mode=mode,
         caller=evm.caller,
         value=evm.value,
-        data=evm.call_data,
+        data=data,
         pre_state=pre_state,
     )
     return evm.intent
+
+
+def install_logic(evm: Evm, code: IntentCode) -> Bytes:
+    """
+    Replace the contract's logic, and return the old and the new address as
+    the promise will see them.
+
+    New logic is not inspected, because nothing depends on it being good: the
+    promise judges each of its calls. It is live from the next call on.
+    """
+    if evm.caller != code.admin:
+        raise InvalidIntentUse("not the admin")
+    if evm.is_static:
+        raise WriteInStaticContext
+    if evm.value != U256(0):
+        raise InvalidIntentUse("upgrade with value")
+    if len(evm.call_data) != len(UPGRADE_MAGIC) + 20:
+        raise InvalidIntentUse("malformed upgrade")
+    new_logic = Address(evm.call_data[len(UPGRADE_MAGIC) :])
+    require_ordinary_code(evm, new_logic)
+
+    charge_gas(
+        evm,
+        ExecutionGas(
+            GasCosts.ACCOUNT_WRITE
+            + GasCosts.OPCODE_LOG_BASE
+            + GasCosts.OPCODE_LOG_TOPIC * Uint(3)
+        ),
+    )
+    set_code(
+        evm.tx_env.state,
+        evm.current_target,
+        Bytes(INTENT_MARKER + code.promise + code.admin + new_logic),
+    )
+    old_word, new_word = _word(code.logic), _word(new_logic)
+    evm.logs += (
+        Log(
+            address=evm.current_target,
+            topics=(
+                LOGIC_CHANGED_TOPIC,
+                Bytes32(old_word),
+                Bytes32(new_word),
+            ),
+            data=Bytes(b""),
+        ),
+    )
+    return Bytes(old_word + new_word)
 
 
 def storage_diffs(
