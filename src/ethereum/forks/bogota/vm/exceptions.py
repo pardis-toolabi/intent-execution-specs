@@ -196,3 +196,12 @@ class InvalidInPureContext(ExceptionalHalt):
     """
 
     pass
+
+
+class InvalidIntentUse(ExceptionalHalt):
+    """
+    Raised when an intent contract is called in a way it does not allow, or
+    when its logic does something no promise could judge.
+    """
+
+    pass
