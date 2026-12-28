@@ -400,6 +400,39 @@ test-packaging: check-testing-imports build-wheels
         "$dist"/ethereum_execution-*.whl
     "$work/spec-venv/bin/python" .github/scripts/import_check.py
 
+# --- Intent Contracts ---
+
+intent_tests := "tests/bogota/intent_contracts"
+
+# Fill the intent contract tests
+[group('intent contracts')]
+intent-test *args:
+    uv run fill \
+        --fork "{{ latest_fork }}" \
+        -m "state_test or blockchain_test" \
+        -n {{ xdist_workers }} \
+        --skip-index \
+        --output="{{ output_dir }}/intent-test/fixtures" \
+        --clean \
+        "$@" \
+        {{ intent_tests }}
+
+# Attack the token and the vault with random logic
+[group('intent contracts')]
+intent-fuzz runs="20000":
+    uv run python {{ intent_tests }}/scripts/fuzz.py token --runs {{ runs }}
+    uv run python {{ intent_tests }}/scripts/fuzz.py vault --runs {{ runs }}
+
+# Remove each rule in turn and check that a test notices (needs solc 0.8.28)
+[group('intent contracts')]
+intent-mutate *args:
+    uv run python {{ intent_tests }}/scripts/mutate.py "$@"
+
+# Check the compiled contracts against their source (needs solc 0.8.28)
+[group('intent contracts')]
+intent-compile-check:
+    uv run python {{ intent_tests }}/scripts/compile.py --check
+
 # --- Benchmarks ---
 
 # test_return_revert is excluded: its max-size INVALID-padded callees make
