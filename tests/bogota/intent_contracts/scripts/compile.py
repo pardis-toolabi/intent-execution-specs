@@ -13,6 +13,7 @@ bytecode in the repository is then exactly what the source next to it says.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,13 @@ def compile_contracts(sources: Path) -> Dict[str, Any]:
     solc = shutil.which("solc")
     if solc is None:
         sys.exit(f"solc {VERSION} is not installed")
-    version = subprocess.check_output([solc, "--version"], text=True)
+    # Ask `solc-select` for the version. Without `VIRTUAL_ENV`, it looks where
+    # the user installed it. Any other `solc` ignores this.
+    environment = {**os.environ, "SOLC_VERSION": VERSION}
+    environment.pop("VIRTUAL_ENV", None)
+    version = subprocess.check_output(
+        [solc, "--version"], text=True, env=environment
+    )
     if f"Version: {VERSION}+" not in version:
         sys.exit(f"solc {VERSION} is needed, but found: {version}")
 
@@ -64,6 +71,7 @@ def compile_contracts(sources: Path) -> Dict[str, Any]:
         capture_output=True,
         text=True,
         check=True,
+        env=environment,
     )
     result = json.loads(run.stdout)
     errors = [
