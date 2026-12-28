@@ -93,12 +93,13 @@ from .exceptions import (
     StackDepthLimitError,
 )
 from .instructions import (
+    BIRTH_ADMITTED_OPS,
     INTENT_ADMITTED_OPS,
     PURE_CONTEXT_ADMITTED_OPS,
     Ops,
     op_implementation,
 )
-from .intent import judge, open_intent
+from .intent import judge, judge_birth, open_intent, parse_intent_code
 from .runtime import get_valid_jump_destinations
 
 STACK_DEPTH_LIMIT = Uint(1024)
@@ -422,7 +423,10 @@ def process_create(evm: Evm) -> Evm:
                     raise ReturnedCodeWithPendingDelegation
                 contract_code = pending_indicator
             elif len(contract_code) > 0:
-                if contract_code[0] == 0xEF:
+                if (
+                    contract_code[0] == 0xEF
+                    and parse_intent_code(contract_code) is None
+                ):
                     raise InvalidContractPrefix
             if len(contract_code) > MAX_CODE_SIZE:
                 raise OutOfGasError
@@ -437,6 +441,8 @@ def process_create(evm: Evm) -> Evm:
                 ulen(contract_code) * StateGasCosts.COST_PER_STATE_BYTE
             )
             charge_state_gas(evm, code_deposit_state_gas)
+            if parse_intent_code(contract_code) is not None:
+                judge_birth(evm, snapshot)
         except ExceptionalHalt as error:
             restore_tx_state(tx_state, snapshot)
             restore_frame_context(evm.tx_env, frame_context_snapshot)
@@ -520,6 +526,8 @@ def process_call(evm: Evm) -> Evm:
                     raise InvalidInPureContext(op)
                 if op not in INTENT_ADMITTED_OPS and evm.intent is not None:
                     raise InvalidIntentUse(op)
+                if op not in BIRTH_ADMITTED_OPS:
+                    evm.outside_effects = True
                 op_implementation[op](evm)
                 evm_trace(evm, OpEnd())
 

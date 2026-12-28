@@ -520,6 +520,13 @@ class Evm:
     of an intent contract that is being judged.
     """
 
+    outside_effects: bool = False
+    """
+    Whether the frame executed an instruction that the initcode of an intent
+    contract may not. What kind of contract the initcode creates is known
+    only when it returns, so every frame keeps track.
+    """
+
 
 def incorporate_child(evm: Evm, child_evm: Evm) -> None:
     """

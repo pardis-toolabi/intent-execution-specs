@@ -476,3 +476,9 @@ transactions in its name and pays for them with its ether, `VOUCH` blesses
 signatures, and the others move ether, create accounts, or change code
 without leaving a call to judge.
 """
+
+BIRTH_ADMITTED_OPS = INTENT_ADMITTED_OPS - {Ops.CALL, Ops.DELEGATECALL}
+"""
+Instructions the initcode of an intent contract may execute: those that fill
+storage, emit logs, and look things up.
+"""

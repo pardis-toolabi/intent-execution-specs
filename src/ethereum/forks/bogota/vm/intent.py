@@ -51,7 +51,7 @@ from ..state_tracker import (
     get_storage,
     set_code,
 )
-from . import Evm, incorporate_child
+from . import FRAME_ENTRY_POINT, Evm, incorporate_child
 from .exceptions import InvalidIntentUse, Revert, WriteInStaticContext
 from .gas import GasCosts, GasMeter, StateGasReservoir, charge_gas
 from .precompiled_contracts import (
@@ -564,6 +564,46 @@ def judge(evm: Evm, activation: Activation) -> None:
             PROMISE_BROKEN_SELECTOR + _tuple(_bytes(judge_evm.output))
         )
         raise Revert
+
+
+def judge_birth(evm: Evm, pre_state: TransactionState) -> None:
+    """
+    Judge the state an intent contract is created with, and halt the creation
+    unless the promise accepts it.
+
+    This is the first step of the induction: later checks compare a new state
+    with an old one, so the first state must be healthy on its own. The
+    initcode may only fill storage, emit logs, and look things up. Anything
+    more would be an act of the contract that no promise has seen.
+    """
+    code = parse_intent_code(evm.output)
+    assert code is not None
+
+    require_ordinary_code(evm, code.promise)
+    require_ordinary_code(evm, code.logic)
+    # Anyone can send a frame whose caller is the entry point.
+    if code.admin == FRAME_ENTRY_POINT:
+        raise InvalidIntentUse("everybody is the admin")
+    if evm.outside_effects:
+        raise InvalidIntentUse("acted before it was born")
+
+    activation = Activation(
+        contract=evm.current_target,
+        code=code,
+        mode=MODE_BIRTH,
+        caller=evm.caller,
+        value=evm.value,
+        data=Bytes(b""),
+        pre_state=pre_state,
+    )
+    for log in evm.logs:
+        # The log of the value the creation carried is the protocol's own.
+        if log.address == evm.current_target:
+            record_log(activation, log)
+    try:
+        judge(evm, activation)
+    except Revert as error:
+        raise InvalidIntentUse("born into a state it forbids") from error
 
 
 @final
