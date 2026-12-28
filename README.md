@@ -66,7 +66,7 @@ The admin calls the contract with `"intentUP"` and the address of the new logic.
 
 The **logic** can do most of what a contract can. It cannot use instructions that act for the contract without leaving anything to judge, such as `APPROVE`, which signs a transaction in the contract's name. The list says what is allowed, so an instruction that Ethereum adds later is out until someone has thought about it.
 
-The **promise** can compare values, hash, and read the storage it judges through a small precompile, `STATE_READ` at `0x4901`. It cannot call other contracts or look at anything else.
+The **promise** can compare values, hash, and read the storage it judges through a small precompile, `STATE_READ` at `0x4901`. It cannot call other contracts or look at anything else. That address was unused before, and a call to it by anyone but a promise now fails. It is the only thing that changes for existing contracts.
 
 ## What it fixes
 
