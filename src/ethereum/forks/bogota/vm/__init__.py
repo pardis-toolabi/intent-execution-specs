@@ -514,6 +514,12 @@ class Evm:
     entered it, and those it reached with `DELEGATECALL`.
     """
 
+    judging: Optional["Activation"] = None
+    """
+    Set on the frame of a promise, and on the precompiles it calls: the use
+    of an intent contract that is being judged.
+    """
+
 
 def incorporate_child(evm: Evm, child_evm: Evm) -> None:
     """

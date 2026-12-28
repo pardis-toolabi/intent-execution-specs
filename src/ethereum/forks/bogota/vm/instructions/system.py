@@ -493,6 +493,7 @@ def generic_call(evm: Evm, params: GenericCall) -> None:
         error=None,
         # Intent Contracts
         intent=evm.intent if runs_as_caller else None,
+        judging=evm.judging,
     )
 
     child_evm = process_call(child_evm)
