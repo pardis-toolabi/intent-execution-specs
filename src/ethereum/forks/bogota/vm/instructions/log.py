@@ -21,6 +21,7 @@ from ...fork_types import ExecutionGas
 from .. import Evm
 from ..exceptions import WriteInStaticContext
 from ..gas import GasCosts, calculate_gas_extend_memory, charge_gas
+from ..intent import record_log
 from ..memory import memory_read_bytes
 from ..stack import pop
 
@@ -74,6 +75,8 @@ def log_n(evm: Evm, num_topics: int) -> None:
     )
 
     evm.logs = evm.logs + (log_entry,)
+    if evm.intent is not None:
+        record_log(evm.intent, log_entry)
 
     # PROGRAM COUNTER
     evm.pc += Uint(1)

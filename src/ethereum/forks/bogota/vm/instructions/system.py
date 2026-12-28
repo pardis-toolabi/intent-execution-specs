@@ -73,6 +73,7 @@ from ..gas import (
     restore_child_gas,
     withhold_create_gas,
 )
+from ..intent import record_call
 from ..memory import memory_read_bytes, memory_write
 from ..precompiled_contracts.mapping import (
     PRE_COMPILED_CONTRACTS,
@@ -448,6 +449,13 @@ def generic_call(evm: Evm, params: GenericCall) -> None:
         params.memory_input_size,
     )
 
+    # Code reached with `DELEGATECALL` still runs as the same intent
+    # contract. A call back into the contract enters it anew, and halts.
+    runs_as_caller = (
+        params.to == evm.current_target and params.code_address != params.to
+    )
+    effects_before = 0 if evm.intent is None else len(evm.intent.effects)
+
     child_evm = Evm(
         # Context
         block_env=evm.block_env,
@@ -483,6 +491,8 @@ def generic_call(evm: Evm, params: GenericCall) -> None:
         running=True,
         output=b"",
         error=None,
+        # Intent Contracts
+        intent=evm.intent if runs_as_caller else None,
     )
 
     child_evm = process_call(child_evm)
@@ -492,6 +502,14 @@ def generic_call(evm: Evm, params: GenericCall) -> None:
     # account-creation charge by the state's fate: it refills when a
     # charged creation died with the failed child.
     incorporate_child(evm, child_evm)
+    if evm.intent is not None:
+        record_call(
+            evm.intent,
+            child_evm,
+            is_staticcall=params.is_staticcall,
+            is_precompile=params.to in PRE_COMPILED_CONTRACTS,
+            effects_before=effects_before,
+        )
     evm.return_data = child_evm.output
     if child_evm.error:
         if params.new_account_charged:

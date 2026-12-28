@@ -13,7 +13,7 @@ The abstract computer which runs the code stored in an
 """
 
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional, Set, Tuple, final
+from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple, final
 
 from ethereum_types.bytes import Bytes, Bytes32
 from ethereum_types.frozen import slotted_freezable
@@ -51,6 +51,9 @@ from .gas import (
     charge_frame_state_gas,
     repay_state_gas_spill,
 )
+
+if TYPE_CHECKING:
+    from .intent import Activation
 
 __all__ = ("Environment", "Evm")
 TRANSFER_TOPIC = keccak256(b"Transfer(address,address,uint256)")
@@ -504,6 +507,12 @@ class Evm:
     error: Optional[EthereumException]
     accessed_addresses: Set[Address]
     accessed_storage_keys: Set[Tuple[Address, Bytes32]]
+
+    intent: Optional["Activation"] = None
+    """
+    Set on every frame that runs as an intent contract: the frame that
+    entered it, and those it reached with `DELEGATECALL`.
+    """
 
 
 def incorporate_child(evm: Evm, child_evm: Evm) -> None:

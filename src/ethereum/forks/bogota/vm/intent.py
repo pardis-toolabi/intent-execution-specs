@@ -31,13 +31,19 @@ that keccak256 does not collide.
 [`judge`]: ref:ethereum.forks.bogota.vm.intent.judge
 """
 
-from dataclasses import dataclass
-from typing import Optional, final
+from dataclasses import dataclass, field
+from typing import List, Optional, Tuple, final
 
-from ethereum_types.bytes import Bytes
+from ethereum_types.bytes import Bytes, Bytes32
 from ethereum_types.frozen import slotted_freezable
+from ethereum_types.numeric import U256
 
 from ethereum.state import Address
+
+from ..blocks import Log
+from ..state_tracker import TransactionState
+from . import Evm
+from .exceptions import InvalidIntentUse
 
 INTENT_MARKER = b"\xef\x49\x00"
 """
@@ -51,6 +57,24 @@ INTENT_CODE_LENGTH = 63
 """
 Length of the marker followed by three addresses.
 """
+
+MAX_EFFECTS = 64
+"""
+Most effects one call may have.
+"""
+
+MAX_RECORDED_BYTES = 32768
+"""
+Most call data, return data, and log data one call may have recorded.
+"""
+
+EFFECT_CALL = 1
+EFFECT_STATICCALL = 2
+EFFECT_LOG = 3
+
+MODE_CALL = 0
+MODE_BIRTH = 1
+MODE_UPGRADE = 2
 
 
 @final
@@ -81,4 +105,117 @@ def parse_intent_code(code: Bytes) -> Optional[IntentCode]:
         promise=Address(code[3:23]),
         admin=Address(code[23:43]),
         logic=Address(code[43:63]),
+    )
+
+
+@final
+@slotted_freezable
+@dataclass
+class Effect:
+    """
+    Something the logic did that others can see, or a fact it looked up.
+
+    A static call changes nothing, yet it is recorded: it lets a promise rely
+    on an outside fact, such as a token balance. The logic asks the question,
+    and the protocol vouches for the answer.
+    """
+
+    kind: int
+    to: Address
+    value: U256
+    success: bool
+    data: Bytes
+    output: Bytes
+    topics: Tuple[Bytes32, ...]
+
+
+@final
+@dataclass
+class Activation:
+    """
+    One use of an intent contract, from entry to the promise's verdict.
+    """
+
+    contract: Address
+    code: IntentCode
+    mode: int
+    caller: Address
+    value: U256
+    data: Bytes
+
+    pre_state: TransactionState
+    """
+    The state before the call, and before the value it carries moved. Every
+    old value the promise sees comes from here.
+    """
+
+    effects: List[Effect] = field(default_factory=list)
+
+    recorded_bytes: int = 0
+    """
+    Total data recorded so far. Effects undone with a failed
+    `DELEGATECALL` still count, because recording them was work.
+    """
+
+    def record(self, effect: Effect) -> None:
+        """
+        Append an effect, halting the logic once it exceeds a limit.
+        """
+        self.effects.append(effect)
+        self.recorded_bytes += len(effect.data) + len(effect.output)
+        if (
+            len(self.effects) > MAX_EFFECTS
+            or self.recorded_bytes > MAX_RECORDED_BYTES
+        ):
+            raise InvalidIntentUse("too many effects")
+
+
+def record_log(activation: Activation, log: Log) -> None:
+    """
+    Record a log the contract emitted.
+    """
+    activation.record(
+        Effect(
+            kind=EFFECT_LOG,
+            to=log.address,
+            value=U256(0),
+            success=True,
+            data=log.data,
+            output=Bytes(b""),
+            topics=tuple(Bytes32(topic) for topic in log.topics),
+        )
+    )
+
+
+def record_call(
+    activation: Activation,
+    child_evm: Evm,
+    is_staticcall: bool,
+    is_precompile: bool,
+    effects_before: int,
+) -> None:
+    """
+    Record a call the logic made, once it has returned.
+
+    A `DELEGATECALL` is not an effect of its own: the code it reaches runs
+    as the contract and records its own effects, which are dropped here if
+    it failed. A precompile that receives no value only computes, so it is
+    left out as well.
+    """
+    if child_evm.intent is activation:
+        if child_evm.error is not None:
+            del activation.effects[effects_before:]
+        return
+    if is_precompile and child_evm.value == U256(0):
+        return
+    activation.record(
+        Effect(
+            kind=EFFECT_STATICCALL if is_staticcall else EFFECT_CALL,
+            to=child_evm.current_target,
+            value=child_evm.value,
+            success=child_evm.error is None,
+            data=child_evm.call_data,
+            output=child_evm.output,
+            topics=(),
+        )
     )
