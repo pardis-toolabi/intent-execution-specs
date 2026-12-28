@@ -81,6 +81,7 @@ from .gas import (
     charge_gas_from_meter,
 )
 from .instructions import Ops, op_implementation
+from .intent import parse_intent_code
 from .interpreter import TransactionOutput, process_call
 from .precompiled_contracts.mapping import PRE_COMPILED_CONTRACTS
 from .protocol_verifiers import SECP256K1_VERIFIER_ADDRESS, address_key
@@ -774,7 +775,8 @@ def verify_claim(
     The frame has its own access sets, holding only the precompiles and
     the protocol verifiers, so a contract verifier is always charged cold
     and nothing stays warm for later frames. A verifier that is a
-    precompile, has no code, or has a delegation indicator, fails.
+    precompile, has no code, has a delegation indicator, or is an intent
+    contract, whose admin could make it accept any claim, fails.
     """
     frame_context = tx_env.frame_context
     assert frame_context is not None
@@ -818,6 +820,8 @@ def verify_claim(
     if len(code) == 0:
         return False
     if is_valid_delegation(code):
+        return False
+    if parse_intent_code(code) is not None:
         return False
 
     evm = Evm(
