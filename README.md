@@ -112,6 +112,47 @@ just intent-compile-check   # check the compiled contracts against the source
 | [`intent_contracts/contracts`](tests/bogota/intent_contracts/contracts) | The token and the vault, their promises, and logic that attacks them |
 | [`intent_contracts`](tests/bogota/intent_contracts) | The tests |
 
+## What it costs
+
+**Everything that exists today costs the same as before.** We ran 41,150 of the official tests with and without the change, and every result is identical, gas included.
+
+A call to an intent contract costs more than a call to an ordinary one, since the promise has to be asked. This is the gas of a whole transaction. The proxy is the usual way to make a contract upgradeable, so it is the fair comparison:
+
+| | Ordinary | Proxy | Intent contract | Added to ordinary | Added to proxy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `transfer` | 42,225 | 47,410 | 55,626 | 13,401 (32%) | 8,216 (17%) |
+| `transferFrom` | 54,994 | 60,185 | 70,798 | 15,804 (29%) | 10,613 (18%) |
+| `approve` | 29,661 | 34,846 | 41,858 | 12,197 (41%) | 7,012 (20%) |
+| `settle` with two people | 57,706 | 62,912 | 76,014 | 18,308 (32%) | 13,102 (21%) |
+| `balanceOf` | 17,736 | 22,915 | 27,829 | 10,093 (57%) | 4,914 (21%) |
+| Vault: `deposit` | 45,852 | 51,022 | 56,852 | 11,000 (24%) | 5,830 (11%) |
+| Vault: `withdraw` | 49,093 | 54,269 | 61,712 | 12,619 (26%) | 7,443 (14%) |
+| Vault: `buy` | 111,838 | 117,020 | 131,264 | 19,426 (17%) | 14,244 (12%) |
+
+About 6,700 of what is added is the protocol's part, and it is the same for every call: 6,000 to load two more accounts, the promise and the logic, and the rest to show the promise what happened. What remains is the promise doing its checks, from 3,400 for `balanceOf` to 12,600 for `buy`.
+
+With a post-quantum signature, the promise adds nothing to the bill of a `transfer`. Its work is the same, but the least that a transaction with a 6.8 KB proof has to pay, 351,968 gas, is already more than all the work in it.
+
+Setting up costs more once, and less every time after:
+
+| | Gas |
+| --- | ---: |
+| Create an ordinary token | 2,058,602 |
+| Create an intent token | 541,097 |
+| Create its logic, once for any number of tokens | 1,835,342 |
+| Create its promise, once for any number of tokens | 7,097,819 |
+| Install new logic | 33,754 |
+
+[`test_gas_numbers.py`](tests/bogota/intent_contracts/test_gas_numbers.py) pins these numbers, so they cannot drift from the code.
+
+## What has been checked
+
+- **522 tests** of honest use and of attacks. Each attack has to be refused for the right reason.
+- **71 rules removed, one at a time.** A test notices 69 of them. The other two cannot be broken today, and stay so that a promise refuses what it does not know.
+- **40,000 random attacks**, each with three rounds of random logic, compared with a model that shares nothing with the promise. It found no difference. To see whether it would, we weakened promises on purpose in 16 ways, and it noticed 15. The tests cover the last one.
+
+None of this is a proof.
+
 ## Limits
 
 - **The promise is everything.** It can never change, and a rule that nobody wrote down is a rule that nobody enforces.
